@@ -10,7 +10,7 @@ Custom Marlin firmware for the **Anycubic Kobra 2 Neo**, built from Anycubic's r
 | Display | 320×240 TFT with rotary knob |
 | Firmware start | `0x08009000` (bootloader offset `0x9000`) |
 | Marlin base | `bugfix-2.1.x` (Anycubic fork) |
-| Version shown on the printer | `V1.6.0.0`, "AC Kobra 2 Neo (OctoPrint UI)" |
+| Version shown on the printer | `V1.6.2.0`, "AC Kobra 2 Neo (OctoPrint UI)" |
 
 ## Changes from stock
 
@@ -23,6 +23,8 @@ Custom Marlin firmware for the **Anycubic Kobra 2 Neo**, built from Anycubic's r
   - **Stop** tells OctoPrint to cancel (`//action:cancel`), clears queued commands, stops the motors and turns off the heaters.
 - **Progress bar from `M73 P<percent>`.** The percentage can come from the slicer or an OctoPrint plugin.
 - **Settings menu while printing.** Stock firmware locks the Settings button during a print. Now it opens, with the items that would move or reset the printer hidden: Move axis, Disable steppers, Filament (load/unload), Bed leveling, Calibration and Restore defaults. In their place is **Change Filament**, which runs `M600`: it parks the head, unloads, waits for new filament, purges and continues. It also works during OctoPrint prints, because OctoPrint is told the print is paused.
+- **Filament runout starts a filament change.** Stock firmware only pauses, with no way to load filament. Now a runout runs `M600`: the head parks, the old filament unloads, and the screen asks for new filament. **Continue** reheats the nozzle if needed, loads 50 mm and purges 50 mm. Then choose **Purge more** or **Continue** to go back to printing. Continue is refused while the sensor sees no filament. OctoPrint shows the same prompts.
+- **Resuming screen.** After a pause, the printer shows "Nozzle heating" with the live temperature, then "Wait for print to resume". Extra presses do nothing until it's printing again.
 - **Cancel single objects (`M486`).** Skip a failed part and keep printing the rest. Use OctoPrint or a slicer that labels objects, such as OrcaSlicer. There's no menu for this on the printer.
 - **Optional filament purge before nozzle (Z offset) calibration.** Off by default. Set `CALIBRATION_FILAMENT_PURGE` to `1` to turn it on.
 

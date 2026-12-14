@@ -103,6 +103,9 @@ void GcodeSuite::M600() {
 
   const bool standardM600 = TERN1(MMU2_MENUS, !mmu2.enabled());
 
+  // Show the filament change screens until this command is done
+  TERN_(HAS_MARLINUI_MENU, if (standardM600) ui.filament_change_begin());
+
   // Show initial "wait for start" message
   if (standardM600)
     ui.pause_show_message(PAUSE_MESSAGE_CHANGING, PAUSE_MODE_PAUSE_PRINT, target_extruder);
@@ -152,6 +155,7 @@ void GcodeSuite::M600() {
   if (pause_print(retract, park_point, true, unload_length DXC_PASS)) {
     if (standardM600) {
       wait_for_confirmation(true, beep_count DXC_PASS);
+      TERN_(HAS_FILAMENT_SENSOR, runout.reset()); // Check the sensor afresh, however the user continued
       resume_print(
         FILAMENT_CHANGE_SLOW_LOAD_LENGTH,
         ABS(parser.axisunitsval('L', E_AXIS, fc_settings[active_extruder].load_length)),
@@ -168,6 +172,8 @@ void GcodeSuite::M600() {
       #endif
     }
   }
+
+  TERN_(HAS_MARLINUI_MENU, ui.filament_change_end());
 
   #if HAS_MULTI_EXTRUDER
     // Restore toolhead if it was changed

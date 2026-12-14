@@ -275,24 +275,18 @@ bool load_filament(const_float_t slow_load_length/*=0*/, const_float_t fast_load
 
       TERN_(HOST_PROMPT_SUPPORT, hostui.filament_load_prompt()); // Initiate another host prompt.
 
-      #if M600_PURGE_MORE_RESUMABLE
-        if (show_lcd) {
-          // Show "Purge More" / "Resume" menu and wait for reply
+      #if HAS_MARLINUI_MENU
+        // M600: Show "Purge More" / "Continue" and wait for a reply. A plain pause resumes by itself.
+        if (show_lcd && ui.filament_change_active) {
           KEEPALIVE_STATE(PAUSED_FOR_USER);
           wait_for_user = false;
-          #if EITHER(HAS_MARLINUI_MENU, DWIN_LCD_PROUI)
-            //ui.pause_show_message(PAUSE_MESSAGE_OPTION); // Also sets PAUSE_RESPONSE_WAIT_FOR
-          #else
-            pause_menu_response = PAUSE_RESPONSE_WAIT_FOR;
-          #endif
-          while(0);
-          //while (pause_menu_response == PAUSE_RESPONSE_WAIT_FOR) idle_no_sleep();
+          ui.pause_show_message(PAUSE_MESSAGE_OPTION); // Also sets PAUSE_RESPONSE_WAIT_FOR
+          while (did_pause_print && pause_menu_response == PAUSE_RESPONSE_WAIT_FOR) idle_no_sleep();
         }
       #endif
 
       // Keep looping if "Purge More" was selected
-    } while(0);
-    //while (TERN0(M600_PURGE_MORE_RESUMABLE, pause_menu_response == PAUSE_RESPONSE_EXTRUDE_MORE));
+    } while (TERN0(HAS_MARLINUI_MENU, show_lcd && ui.filament_change_active && did_pause_print && pause_menu_response == PAUSE_RESPONSE_EXTRUDE_MORE));
 
   #endif
   TERN_(HOST_PROMPT_SUPPORT, hostui.prompt_end());
@@ -523,7 +517,7 @@ void wait_for_confirmation(const bool is_reload/*=false*/, const int8_t max_beep
 
   // Wait for filament insert by user and press button
   KEEPALIVE_STATE(PAUSED_FOR_USER);
-  TERN_(HOST_PROMPT_SUPPORT, hostui.prompt_do(PROMPT_USER_CONTINUE, GET_TEXT_F(MSG_NOZZLE_PARKED), FPSTR(CONTINUE_STR)));
+  TERN_(HOST_PROMPT_SUPPORT, hostui.prompt_do(PROMPT_USER_CONTINUE, is_reload ? F("Insert new filament, then Continue to load it") : GET_TEXT_F(MSG_NOZZLE_PARKED), FPSTR(CONTINUE_STR)));
   TERN_(EXTENSIBLE_UI, ExtUI::onUserConfirmRequired(GET_TEXT_F(MSG_NOZZLE_PARKED)));
   wait_for_user = true;    // LCD click or M108 will clear this
   while (wait_for_user) {
@@ -539,7 +533,7 @@ void wait_for_confirmation(const bool is_reload/*=false*/, const int8_t max_beep
       ui.pause_show_message(PAUSE_MESSAGE_HEAT);
       SERIAL_ECHO_MSG(_PMSG(STR_FILAMENT_CHANGE_HEAT));
 
-      TERN_(HOST_PROMPT_SUPPORT, hostui.prompt_do(PROMPT_USER_CONTINUE, GET_TEXT_F(MSG_HEATER_TIMEOUT), GET_TEXT_F(MSG_REHEAT)));
+      TERN_(HOST_PROMPT_SUPPORT, hostui.prompt_do(PROMPT_USER_CONTINUE, is_reload ? F("Nozzle is off. Insert new filament, then Continue to reheat and load it") : GET_TEXT_F(MSG_HEATER_TIMEOUT), is_reload ? FPSTR(CONTINUE_STR) : GET_TEXT_F(MSG_REHEAT)));
 
       TERN_(EXTENSIBLE_UI, ExtUI::onUserConfirmRequired(GET_TEXT_F(MSG_HEATER_TIMEOUT)));
 
@@ -613,6 +607,9 @@ void resume_print(const_float_t slow_load_length/*=0*/, const_float_t fast_load_
   //*/
 
   if (!did_pause_print) return;
+
+  TERN_(HAS_MARLINUI_MENU, ui.resume_screen_begin());
+
   // Re-enable the heaters if they timed out
   bool nozzle_timed_out = false;
   HOTEND_LOOP() {
@@ -630,12 +627,22 @@ void resume_print(const_float_t slow_load_length/*=0*/, const_float_t fast_load_
     thermalManager.wait_for_hotend(active_extruder, false);
   }
 
+  // Check Temperature before moving hotend
+  if (did_pause_print) ensure_safe_temperature(DISABLED(BELTPRINTER));
+
+  // Print stopped while reheating? Don't go back to the part.
+  if (!did_pause_print) {
+    TERN_(HAS_MARLINUI_MENU, ui.resume_screen_end());
+    return;
+  }
+
   ui.pause_show_message(PAUSE_MESSAGE_RESUME);
 
-  // Check Temperature before moving hotend
-  ensure_safe_temperature(DISABLED(BELTPRINTER));
-  // Retract to prevent oozing
-  //unscaled_e_move(-(PAUSE_PARK_RETRACT_LENGTH), feedRate_t(PAUSE_PARK_RETRACT_FEEDRATE));
+  // After a filament change, retract so the unretract below doesn't leave a blob on the part
+  #if HAS_MARLINUI_MENU
+    if (ui.filament_change_active)
+      unscaled_e_move(-(PAUSE_PARK_RETRACT_LENGTH), feedRate_t(PAUSE_PARK_RETRACT_FEEDRATE));
+  #endif
 
   if (!axes_should_home()) {
     // Move XY back to saved position
@@ -706,7 +713,7 @@ void resume_print(const_float_t slow_load_length/*=0*/, const_float_t fast_load_
   TERN_(HAS_FILAMENT_SENSOR, runout.reset());
 
   ui.reset_status();
-  //ui.return_to_status();
+  TERN_(HAS_MARLINUI_MENU, ui.resume_screen_end());
 }
 
 #endif // ADVANCED_PAUSE_FEATURE

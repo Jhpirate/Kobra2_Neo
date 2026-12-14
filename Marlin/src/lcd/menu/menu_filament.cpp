@@ -35,9 +35,7 @@
 #if HAS_FILAMENT_SENSOR
   #include "../../feature/runout.h"
 #endif
-#if ENABLED(FILAMENT_LOAD_UNLOAD_GCODES)
-  #include "../../MarlinCore.h"
-#endif
+#include "../../MarlinCore.h" // for wait_for_user
 
 //
 // Change Filament > Change/Unload/Load Filament
@@ -311,42 +309,127 @@ void lcd_pause_purge_message() {
   #endif
 }
 
-FORCE_INLINE screenFunc_t ap_message_screen(const PauseMessage message) {
+//
+// M600 "Insert filament" prompt. Also covers the nozzle timeout, since
+// Continue re-heats the nozzle before loading.
+//
+static bool insert_refused; // = false   Continue was pressed with no filament in the sensor
+
+static bool filament_missing() {
+  return TERN0(HAS_FILAMENT_SENSOR, runout.enabled && READ(FIL_RUNOUT_PIN) != runout.get_state_original());
+}
+
+void menu_pause_insert();
+
+static void menu_pause_stop() {
+  MenuItem_confirm::select_screen(
+    GET_TEXT_F(MSG_BUTTON_STOP), GET_TEXT_F(MSG_BACK),
+    []{ ui.filament_change_end(); ui.abort_print(); },
+    []{ ui.goto_screen(menu_pause_insert); },
+    GET_TEXT_F(MSG_STOP_PRINT)
+  );
+}
+
+static void insert_continue() {
+  insert_refused = filament_missing();
+  if (insert_refused) return ui.refresh();
+  TERN_(HAS_FILAMENT_SENSOR, runout.filament_ran_out = false);
+  wait_for_user = false;  // Ends wait_for_confirmation
+}
+
+void menu_pause_insert() {
+  ui.defer_status_screen();
+  if (insert_refused && !filament_missing()) insert_refused = false;
+
+  PGM_P const msg1 = GET_TEXT(MSG_FILAMENT_CHANGE_INSERT);
+  PGM_P const msg2 = msg1 + strlen_P(msg1) + 1;
+  PGM_P const msg3 = msg2 + strlen_P(msg2) + 1;
+
+  START_MENU();
+  STATIC_ITEM_F(insert_refused ? GET_TEXT_F(MSG_FILAMENT_NOT_FOUND) : pause_header(), SS_DEFAULT|SS_INVERT);
+  STATIC_ITEM_F(FPSTR(msg1));
+  STATIC_ITEM_F(FPSTR(msg2));
+  STATIC_ITEM_F(FPSTR(msg3));
+  HOTEND_STATUS_ITEM();
+  ACTION_ITEM(MSG_FILAMENT_CHANGE_OPTION_RESUME, insert_continue);
+  ACTION_ITEM(MSG_STOP_PRINT, []{ ui.goto_screen(menu_pause_stop); });
+  END_MENU();
+}
+
+static screenFunc_t ap_message_screen(const PauseMessage message) {
   switch (message) {
     case PAUSE_MESSAGE_PARKING:  return lcd_pause_parking_message;
     case PAUSE_MESSAGE_CHANGING: return lcd_pause_changing_message;
     case PAUSE_MESSAGE_UNLOAD:   return lcd_pause_unload_message;
     case PAUSE_MESSAGE_WAITING:  return lcd_pause_waiting_message;
-    case PAUSE_MESSAGE_INSERT:   return lcd_pause_insert_message;
+    case PAUSE_MESSAGE_INSERT:   return menu_pause_insert;
     case PAUSE_MESSAGE_LOAD:     return lcd_pause_load_message;
     case PAUSE_MESSAGE_PURGE:    return lcd_pause_purge_message;
     case PAUSE_MESSAGE_RESUME:   return lcd_pause_resume_message;
-    case PAUSE_MESSAGE_HEAT:     return lcd_pause_heat_message;
     case PAUSE_MESSAGE_HEATING:  return lcd_pause_heating_message;
     case PAUSE_MESSAGE_OPTION:   pause_menu_response = PAUSE_RESPONSE_WAIT_FOR;
                                  return menu_pause_option;
+    case PAUSE_MESSAGE_HEAT:     // Nozzle timed out. The insert prompt is already up.
     case PAUSE_MESSAGE_STATUS:
     default: break;
   }
   return nullptr;
 }
 
+bool MarlinUI::filament_change_active; // = false
+
+void MarlinUI::filament_change_begin() {
+  filament_change_active = true;
+  insert_refused = false;
+  pause_mode = PAUSE_MODE_CHANGE_FILAMENT;
+  clear_all = true;                   // Full-width screens
+  confirm_windown_enabled = false;
+}
+
+void MarlinUI::filament_change_end() {
+  if (!filament_change_active) return;
+  filament_change_active = false;
+  pause_mode = PAUSE_MODE_PAUSE_PRINT;
+  confirm_windown_enabled = false;
+  return_to_status();                 // Clears the full width while clear_all is set
+  clear_all = false;
+}
+
+bool MarlinUI::resume_screen_active; // = false
+
+// Resuming from a plain pause can take minutes if the nozzle has to reheat.
+// Cover the status screen so it's clear that Play worked, and extra clicks do nothing.
+void MarlinUI::resume_screen_begin() {
+  if (filament_change_active) return; // M600 has its own screens
+  resume_screen_active = true;
+  clear_all = true;                   // Full-width screens
+  pause_show_message(PAUSE_MESSAGE_RESUME);
+}
+
+void MarlinUI::resume_screen_end() {
+  if (!resume_screen_active) return;
+  resume_screen_active = false;
+  // Leave any other screen alone, such as the one for a removed SD card
+  if (currentScreen == lcd_pause_heating_message || currentScreen == lcd_pause_resume_message)
+    return_to_status();               // Clears the full width while clear_all is set
+  clear_all = false;
+}
+
+// A plain pause (M25 / M125) stays on the status screen until it resumes, then only shows
+// the heating and resuming screens. M600 shows them all.
 void MarlinUI::pause_show_message(
   const PauseMessage message,
-  const PauseMode mode/*=PAUSE_MODE_SAME*/,
+  const PauseMode/*=PAUSE_MODE_SAME*/,
   const uint8_t extruder/*=active_extruder*/
 ) {
-// if (mode != PAUSE_MODE_SAME) pause_mode = mode;
-// hotend_status_extruder = extruder;
-// const screenFunc_t next_screen = ap_message_screen(message);
-//  if (next_screen) {
-//    ui.defer_status_screen();
-//    ui.goto_screen(next_screen);
-//  }
-//  else
-//    ui.return_to_status();
-//	ui.return_to_status();
-
+  if (!filament_change_active && !(resume_screen_active && (message == PAUSE_MESSAGE_HEATING || message == PAUSE_MESSAGE_RESUME))) return;
+  hotend_status_extruder = extruder;
+  const screenFunc_t next_screen = ap_message_screen(message);
+  if (next_screen) {
+    confirm_windown_enabled = false;
+    defer_status_screen();
+    goto_screen(next_screen);
+  }
 }
 
 void MarlinUI::pausu_befor_event(){

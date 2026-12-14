@@ -223,6 +223,12 @@ public:
   static void fan_callbackFunc();
   static void previous_callbackFunc();
   static void pausu_befor_event();
+  static bool filament_change_active;  // M600 is running and owns the screen
+  static void filament_change_begin();
+  static void filament_change_end();
+  static bool resume_screen_active;    // A plain pause is resuming (reheat, purge, move back)
+  static void resume_screen_begin();
+  static void resume_screen_end();
   static void StatusChange(const char * const msg);
   static void back_callbackFunc();
   static void init();

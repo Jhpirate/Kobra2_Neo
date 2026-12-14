@@ -374,6 +374,7 @@ void startOrResumeJob() {
 
     IF_DISABLED(SD_ABORT_NO_COOLDOWN, thermalManager.disable_all_heaters());
 
+    TERN_(ADVANCED_PAUSE_FANS_PAUSE, thermalManager.set_fans_paused(false)); // In case it was stopped while paused
     TERN(HAS_CUTTER, cutter.kill(), thermalManager.zero_fan_speeds()); // Full cutter shutdown including ISR control
 
     wait_for_heatup = false;
@@ -406,6 +407,7 @@ void startOrResumeJob() {
 
     IF_DISABLED(SD_ABORT_NO_COOLDOWN, thermalManager.disable_all_heaters());
 
+    TERN_(ADVANCED_PAUSE_FANS_PAUSE, thermalManager.set_fans_paused(false)); // In case it was stopped while paused
     TERN(HAS_CUTTER, cutter.kill(), thermalManager.zero_fan_speeds());
 
     #ifdef EVENT_GCODE_SD_ABORT
